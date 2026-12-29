@@ -1,0 +1,116 @@
+<!doctype html><html lang=ja><meta charset=utf-8>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>改造までの航程</title>
+<style>
+body{margin:5vh auto;width:94%;max-width:1200px;background:#f0f5f7;color:#17384a;font:16px/1.7 Meiryo,sans-serif}
+section,details{background:white;padding:20px;border-radius:12px;margin:16px 0}
+label,button{display:inline-block;padding:12px}input{display:block;margin-top:8px}
+button,th{background:#135566;color:white;border:none}button{cursor:pointer;border-radius:6px}
+table{width:100%;background:white;border-collapse:collapse;font-size:14px}
+td,th{padding:10px;text-align:left;border-bottom:1px solid #dae5e7}td:nth-child(6){font-weight:bold;color:#086457}
+summary{cursor:pointer}#info{font-weight:bold}small{color:#456}
+</style>
+<small>七四式電子観測儀　／　ローカル専用</small>
+<h1>改造までの航程</h1>
+<details open><summary>Windowsでの準備と更新</summary>
+<ol><li>このHTMLを保存して Edge または Chrome で開きます。通信・入力の書き換え・データ保存はしません。</li>
+<li>七四式の保存先から最新の「…S@api_start2@getData.json」を選びます。手元にない場合は設定の「通信内容を保存する」で Response のみを有効にし、通常のゲーム起動後に設定を戻します。Request は不要です。他の応答には個人情報が含まれ得るため、保存先は非公開にし、共有しないでください。改造追加などの更新後は再取得してください。</li>
+<li>艦船グループで全所持艦を表示し、CSV出力で「データ用」「全て出力」を指定します。絞り込み中は表示中の艦だけが対象です。育成後は新しく出力したCSVを選びます。</li></ol></details>
+<section><label>① 改造マスター<input type=file id=m accept=".json"></label>
+<label>② 所持艦<input type=file id=f accept=".csv"></label>
+<button id=demo>架空データで動作確認</button></section>
+<p id=info role=status>2ファイルを選ぶと自動で集計します。</p>
+<p>最終Lvは最後の改造条件、到達Lvは現在の形態からの経路で最も高い条件です。設計図・資材・装備などは別途確認してください。</p>
+<table><thead><tr><th>固有ID</th><th>現在</th><th>現在Lv</th><th>最高候補</th><th>最終Lv</th><th>到達Lv</th><th>残りLv</th><th>判定</th><th>経路（必要Lv → 艦名）</th></tr></thead><tbody id=rows></tbody></table>
+<details><summary>判定方法・出典・ライセンス</summary>
+同じ形態を再訪しない経路を列挙します。相互に戻れる形態は同段階とし、外へ進めない段階に入った時点を最高とします。その段階にいる艦（改造先なし・未実装を含む）は除外します。実装済みかどうかはマスターの記載に依存します。循環内の別形態への変更は任意とみなします。複数経路は別候補です。欠落IDや未確定の必要Lvは要確認です。<p>
+仕様参照　andanteyk/ElectronicObserver（各パスは ElectronicObserver/ 以下）<br>
+https://github.com/andanteyk/ElectronicObserver<br>
+Window/FormShipGroup.cs、Observer/APIObserver.cs、Observer/kcsapi/api_start2/getData.cs、Data/ShipDataMaster.cs。
+固有ID・艦名・艦船ID・Lv と api_mst_ship の api_aftershipid / api_afterlv、api_mst_shipupgrade の api_current_ship_id → api_id / api_upgrade_level を使用します。両方の正の条件が矛盾した場合は不明とします。</p>
+本HTMLと合成例は 0BSD（複製・変更・配布自由、無保証）。外部コード・実ゲームデータは同梱していません。入力データの権利は各権利者に帰属します。</details>
+<script>
+const el=id=>document.getElementById(id), pos=x=>/^\d+$/.test(x)&&Number.isSafeInteger(+x)&&+x>0?+x:null
+function check(ok,msg){if(!ok)throw Error(msg)}
+function analyze(json,csv){
+ let obj=JSON.parse(json.trim().replace(/^svdata=/,'')),data=obj.api_data||obj
+ let names=new Map, edges=new Map
+ check(data.api_mst_ship?.length&&Array.isArray(data.api_mst_shipupgrade),'getData のマスターを選んでください')
+ function add(a,b,l){
+  a=pos(a);b=pos(b);l=pos(l)
+  check(a&&b,'改造IDが不正です')
+  if(!edges.has(a))edges.set(a,new Map)
+  let e=edges.get(a)
+  if(!e.has(b))e.set(b,new Set)
+  if(l)e.get(b).add(l)
+ }
+ for(let s of data.api_mst_ship){
+  let id=pos(s.api_id)
+  check(id&&!names.has(id),'マスターID異常')
+  names.set(id,s.api_name||'#'+id)
+  if(+s.api_aftershipid===0||s.api_aftershipid==null){
+   if(pos(s.api_afterlv))add(id,Number.MAX_SAFE_INTEGER,s.api_afterlv)
+  }else add(id,s.api_aftershipid,s.api_afterlv)
+ }
+ for(let s of data.api_mst_shipupgrade)add(s.api_current_ship_id,s.api_id,s.api_upgrade_level)
+ let cache=new Map
+ function reach(a){
+  if(!cache.has(a)){
+   let set=new Set([a])
+   for(let i of set)for(let [b] of edges.get(i)||[])set.add(b)
+   cache.set(a,set)
+  }
+  return cache.get(a)
+ }
+ let lines=csv.trim().split(/\r?\n/),split=s=>s.split(',').map(x=>x.trim().replace(/^"|"$/g,''))
+ check(split(lines.shift()).slice(0,5).join()==='固有ID,艦種,艦名,艦船ID,Lv','七四式の「データ用」CSVを選んでください')
+ let seen=new Set,out=[],done=0
+ for(let [i,line] of lines.entries()){
+  let [uid,,name,master,level]=split(line),a=pos(master),lv=pos(level)
+  check(pos(uid)&&a&&lv&&name&&!seen.has(+uid),'CSV '+(i+2)+' 行目の形式または固有ID重複を確認してください')
+  seen.add(+uid)
+  let options=[]
+  function walk(id,path,levels){
+   let missing=!names.has(id)
+   if(missing||[...reach(id)].every(b=>names.has(b)&&reach(b).has(id))){
+    if(!missing&&!levels.length)return
+    let high=!missing&&levels.every(Boolean)?Math.max(...levels):null
+    options.push([missing?'ID不明':names.get(id)+' #'+id,missing?'—':levels.at(-1)??'?',high??'?',high?Math.max(0,high-lv):'?',!high?'要確認':lv>=high?'Lv達成・未改造':'育成中',path.slice(1).map((b,i)=>(levels[i]??'?')+' → '+(names.get(b)||'不明')).join(' / ')||'登録なし #'+id])
+    return
+   }
+   for(let [b,set] of edges.get(id)||[])if(!path.includes(b))walk(b,[...path,b],[...levels,set.size===1?[...set][0]:null])
+  }
+  walk(a,[a],[])
+  if(!options.length)done++
+  options.forEach((r,j)=>{if(options.length>1)r[4]='別候補 '+(j+1)+'・'+r[4];out.push([uid,name,lv,...r])})
+ }
+ check(seen.size,'CSVに艦がありません')
+ return {out,done,total:seen.size}
+}
+function show({out,done,total},prefix=''){
+ el('rows').replaceChildren()
+ for(let r of out){let tr=el('rows').insertRow();for(let x of r)tr.insertCell().textContent=x}
+ el('info').textContent=prefix+'入力 '+total+' 隻　／　未到達・要確認 '+(total-done)+' 隻　／　最高段階 '+done+' 隻を除外'
+}
+let token=0
+async function read(){
+ let t=++token,m=el('m').files[0],f=el('f').files[0]
+ el('rows').replaceChildren();el('info').textContent='2ファイルを選んでください'
+ if(!m||!f)return
+ try{
+ let [json,buf]=await Promise.all([m.text(),f.arrayBuffer()])
+ if(t!==token)return
+ let b=new Uint8Array(buf),csv=new TextDecoder(b[0]===255?'utf-16le':'utf8').decode(buf)
+ if(!csv.includes('固有ID'))csv=new TextDecoder('shift_jis').decode(buf)
+ show(analyze(json,csv))
+ }catch(e){el('info').textContent=e instanceof SyntaxError?'JSONを読み込めません':e.message}
+}
+el('m').onchange=el('f').onchange=read
+el('demo').onclick=()=>{
+ token++;el('m').value=el('f').value=''
+ let ships=['甲','甲改','甲改二','甲乙','甲丙','乙','乙改'].map((api_name,i)=>({api_id:i+1,api_name,api_aftershipid:String([2,3,4,3,0,7,0][i]),api_afterlv:[80,60,90,90,0,0,0][i]}))
+ let r=analyze(JSON.stringify({api_mst_ship:ships,api_mst_shipupgrade:[{api_current_ship_id:2,api_id:5,api_upgrade_level:85}]}),'固有ID,艦種,艦名,艦船ID,Lv\n101,1,甲,1,81\n102,1,甲,1,10\n103,1,甲乙,4,90\n104,1,乙,6,40\n105,1,丙,99,30\n106,1,甲丙,5,99')
+ check(r.done===2&&r.out.length===6&&r.out[0][4]===60&&r.out[0][5]===80&&r.out[0][6]===0&&r.out[3][6]===75&&r.out[4][5]==='?'&&r.out[5][7]==='要確認','テスト失敗')
+ show(r,'合成テスト成功　｜　')
+}
+</script></html>

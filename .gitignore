@@ -1,0 +1,8 @@
+# Deny by default, including all local exports, logs, identities and build files.
+/*
+!/.gitignore
+!/README.md
+!/remodel.html
+!/tests/
+/tests/*
+!/tests/test_synthetic.py
