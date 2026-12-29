@@ -11,14 +11,20 @@
 
 入力は読み取り専用です。通信、認証、ゲーム操作、入力の永続保存は行いません。実艦隊とWindows実機では未検証です。
 
+## 一覧の使い方
+
+- 現在Lv1の艦は集計時に先に除外します。入力総数には含め、最高段階の除外数とは別に表示します。
+- 「艦娘検索」に現在の艦名の一部を入力すると、該当する艦の全候補を表示します。空欄に戻すと絞り込みを解除できます。
+- 列見出しをクリックすると昇順、同じ見出しをもう一度クリックすると降順になります。Lvが不明の行はどちらの順でも末尾に表示します。
+
 ## 判定と保守
 
 [七四式の公開ソース](https://github.com/andanteyk/ElectronicObserver/tree/master/ElectronicObserver) の以下を参照しました。別版・仕様変更時はこれらの出力箇所を再確認してください。
 
 - Window/FormShipGroup.cs の ShipCSVHeaderData と出力順。先頭5列は固有ID、艦種、艦名、艦船ID、Lvです。固有IDは個体、艦船IDは形態を表します。汎用CSVの引用符内カンマには対応しません。
-- Observer/APIObserver.cs の SaveResponse と Observer/kcsapi/api_start2/getData.cs、Data/ShipDataMaster.cs。api_mst_ship の api_aftershipid と api_afterlv、api_mst_shipupgrade の api_current_ship_id から api_id への api_upgrade_level を統合します。
+- Observer/APIObserver.cs の SaveResponse と Observer/kcsapi/api_start2/getData.cs、Data/ShipDataMaster.cs。`api_mst_ship` の `api_aftershipid` を改造先、`api_afterlv` を必要Lvとして使います。`api_mst_shipupgrade` は経路にも必要Lvにも使用しません。
 - remodel.html 内の read がファイルと文字コード、analyze が判定、show が表示を担当します。相互到達できる形態を同段階とみなし、外へ出られない段階への初回到達を最高とします。そこにいる艦は改造先未実装を含め除外します。古いマスターの欠落は検出できない場合があります。
-- 分岐は経路ごとに表示します。最終Lvは最後の辺、到達Lvは経路全体の最大値です。例として80→60なら最終60、到達80です。条件の正値が不一致、または正値がないときは不明です。Lv達成だけでは除外しません。アイテムなどの判定は対象外です。
+- 最終Lvは最後の改造条件、到達Lvは経路全体の最大値です。例として80→60なら最終60、到達80です。途中に必要Lvが正の整数でない改造がある場合や、艦船IDがマスターにない場合は到達Lvと残りLvを「?」とし、要確認と表示します。Lv達成だけでは除外しません。アイテムなどの判定は対象外です。
 
 ## 履歴の復元と次の変更
 
@@ -41,10 +47,11 @@ origin はローカルのbundleへの参照です。削除後も履歴は残り�
 ```powershell
 py -m pip install playwright
 py -m playwright install chromium
+$env:PYTHONIOENCODING = "utf-8"
 py tests/test_synthetic.py
 ```
 
-テストはHTML内の架空例で分岐、循環、複数所持、条件不明、登録なし、残りLvを確認し、合成入力をファイル選択欄に渡して文字コードと閲覧用CSVの拒否を検証します。実データは使いません。仕様変更時は合成例を更新し、テスト後に差分を確認してコミットしてください。
+テストはHTML内の架空例で循環、複数所持、条件不明、登録なし、残りLvを確認し、合成入力をファイル選択欄に渡して必要Lvと改造段階の区別、Lv1除外、検索、ソート、文字コード、閲覧用CSVの拒否を検証します。実データは使いません。仕様変更時は合成例を更新し、テスト後に差分を確認してコミットしてください。
 
 ```powershell
 git add -- remodel.html README.md tests/test_synthetic.py .gitignore
@@ -56,7 +63,11 @@ git bundle verify ../remodel-next.bundle
 
 本体・文書・合成テストは [0BSD](https://spdx.org/licenses/0BSD.html) です。複製、改変、配布は自由で無保証です。外部コードや実ゲームデータは同梱しません。入力データの権利は各権利者に帰属します。
 
-## v1.1.0 への更新
+## 必要Lvの判定修正
+
+旧版では同じ改造先の api_afterlv と api_upgrade_level が異なると「?」になりました。現行版では、例えば api_afterlv が20、api_upgrade_level が1なら必要Lvは20です。元のJSONとCSVをそのまま選び直してください。
+
+## 旧版 v1.1.0 への更新（履歴）
 
 単体版は remodel-v1.1.0.html を開き、見出しの版を確認し、元のJSONとCSVを選び直します。入力の編集は不要です。
 
@@ -70,4 +81,4 @@ git merge --ff-only FETCH_HEAD
 
 [公開マスター例](https://github.com/kcwiki/kancolle-data/blob/master/api/api_start2.json)では api_mst_shipupgrade の392行中109行で api_current_ship_id と api_upgrade_level がともに0でした。初版で同じエラーを再現しました。個別の実ファイルで同じ原因とは限りません。七四式の ShipDataMaster.cs は api_aftershipid を文字列から整数に変換し、getData.cs は改造元・先・Lvを整数として扱います。
 
-改造先が正の整数で、改造元とLvがともに0または未設定（空白、空文字、null、欠落）の行は経路を作らず件数だけ表示します。正の整数は数値と数字列に対応します。異常な改造先は要確認の経路に残し、改造元が判別できない異常行は暫定結果の警告を表示します。再発時は「マスター診断」の項目・型・件数だけをお知らせください。画面全体、ファイル名、JSON・CSVの共有は不要です。公開例は同梱していません。
+v1.1.0 では改造先が正の整数で、改造元とLvがともに0または未設定（空白、空文字、null、欠落）の行は経路を作らず件数だけ表示します。正の整数は数値と数字列に対応します。異常な改造先は要確認の経路に残し、改造元が判別できない異常行は暫定結果の警告を表示します。再発時は「マスター診断」の項目・型・件数だけをお知らせください。画面全体、ファイル名、JSON・CSVの共有は不要です。公開例は同梱していません。

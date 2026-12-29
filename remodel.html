@@ -9,6 +9,11 @@ button,th{background:#135566;color:white;border:none}button{cursor:pointer;borde
 table{width:100%;background:white;border-collapse:collapse;font-size:14px}
 td,th{padding:10px;text-align:left;border-bottom:1px solid #dae5e7}td:nth-child(6){font-weight:bold;color:#086457}
 summary{cursor:pointer}#info{font-weight:bold}small{color:#456}
+th{padding:0;cursor:pointer}th button{width:100%;padding:10px 7px;font:inherit;text-align:left;white-space:nowrap}
+th button:hover,th[aria-sort] button{background:#086457}
+th button::after{content:' ↕'}th[aria-sort=ascending] button::after{content:' ↑'}th[aria-sort=descending] button::after{content:' ↓'}
+#search{display:inline-block;margin:0 10px;padding:7px;border:1px solid #789;border-radius:5px;font:inherit}
+.table-wrap{overflow-x:auto}
 </style>
 <small>七四式電子観測儀　／　ローカル専用</small>
 <h1>改造までの航程 v1.1.0</h1>
@@ -22,21 +27,25 @@ summary{cursor:pointer}#info{font-weight:bold}small{color:#456}
 <p id=info role=status>2ファイルを選ぶと自動で集計します。</p>
 <details id=diagnostics><summary>マスター診断（項目・型・件数のみ）</summary><pre id=diag>未読込</pre></details>
 <p>最終Lvは最後の改造条件、到達Lvは現在の形態からの経路で最も高い条件です。設計図・資材・装備などは別途確認してください。</p>
+<label>艦娘検索<input id=search type=search placeholder="現在の艦名で絞り込み" autocomplete=off></label>
+<output id=matches></output>
+<div class=table-wrap>
 <table><thead><tr><th>固有ID</th><th>現在</th><th>現在Lv</th><th>最高候補</th><th>最終Lv</th><th>到達Lv</th><th>残りLv</th><th>判定</th><th>経路（必要Lv → 艦名）</th></tr></thead><tbody id=rows></tbody></table>
+</div>
 <details><summary>判定方法・出典・ライセンス</summary>
-同じ形態を再訪しない経路を列挙します。相互に戻れる形態は同段階とし、外へ進めない段階に入った時点を最高とします。その段階にいる艦（改造先なし・未実装を含む）は除外します。実装済みかどうかはマスターの記載に依存します。循環内の別形態への変更は任意とみなします。複数経路は別候補です。欠落IDや未確定の必要Lvは要確認です。<p>
+同じ形態を再訪しない経路を列挙します。相互に戻れる形態は同段階とし、外へ進めない段階に入った時点を最高とします。その段階にいる艦（改造先なし・未実装を含む）は除外します。実装済みかどうかはマスターの記載に依存します。循環内の別形態への変更は任意とみなします。欠落IDや未確定の必要Lvは要確認です。<p>
 仕様参照　andanteyk/ElectronicObserver（各パスは ElectronicObserver/ 以下）<br>
 https://github.com/andanteyk/ElectronicObserver<br>
 Window/FormShipGroup.cs、Observer/APIObserver.cs、Observer/kcsapi/api_start2/getData.cs、Data/ShipDataMaster.cs。
-固有ID・艦名・艦船ID・Lv と api_mst_ship の api_aftershipid / api_afterlv、api_mst_shipupgrade の api_current_ship_id → api_id / api_upgrade_level を使用します。両方の正の条件が矛盾した場合は不明とします。</p>
+固有ID・艦名・艦船ID・Lv と api_mst_ship の api_aftershipid / api_afterlv を使用します。改造詳細の api_upgrade_level は必要Lvに使用しません。</p>
 本HTMLと合成例は 0BSD（複製・変更・配布自由、無保証）。外部コード・実ゲームデータは同梱していません。入力データの権利は各権利者に帰属します。</details>
 <script>
 const el=id=>document.getElementById(id), pos=x=>{if(typeof x==="string")x=x.trim();else if(typeof x!=="number")return null;return /^\d+$/.test(x)&&Number.isSafeInteger(+x)&&+x>0?+x:null}
 function check(ok,msg){if(!ok)throw Error(msg)}
 function analyze(json,csv){
  let obj=JSON.parse(json.trim().replace(/^svdata=/,'')),data=obj.api_data||obj
- let names=new Map, edges=new Map, counts=new Map, skipped=0, warnings=0
- check(Array.isArray(data?.api_mst_ship)&&data.api_mst_ship.length&&Array.isArray(data.api_mst_shipupgrade),'getData のマスターを選んでください')
+ let names=new Map, edges=new Map, counts=new Map, warnings=0
+ check(Array.isArray(data?.api_mst_ship)&&data.api_mst_ship.length,'getData のマスターを選んでください')
  const empty=x=>x==null||typeof x==='string'&&!x.trim()
  const zero=x=>x===0||typeof x==='string'&&/^0+$/.test(x.trim())
  function shape(x){
@@ -52,12 +61,6 @@ function analyze(json,csv){
   counts.set(label,(counts.get(label)||0)+1)
  }
  function warn(key,x){warnings++;note('要確認',key,x)}
- function add(a,b,l){
-  if(!edges.has(a))edges.set(a,new Map)
-  let e=edges.get(a)
-  if(!e.has(b))e.set(b,new Set)
-  if(l)e.get(b).add(l)
- }
  for(let s of data.api_mst_ship){
   let id=pos(s?.api_id)
   if(!id){warn('api_mst_ship.api_id',s?.api_id);continue}
@@ -67,68 +70,90 @@ function analyze(json,csv){
   if(!b&&(empty(raw)||zero(raw))&&!l&&(empty(s.api_afterlv)||zero(s.api_afterlv)))continue
   if(!b)warn('api_mst_ship.api_aftershipid',raw)
   if(!l)warn('api_mst_ship.api_afterlv',s.api_afterlv)
-  add(id,b,l)
+  edges.set(id,{to:b,level:l})
  }
  check(names.size,'有効な api_mst_ship.api_id がありません')
- for(let s of data.api_mst_shipupgrade){
-  let raw=s?.api_current_ship_id,a=pos(raw),b=pos(s?.api_id),l=pos(s?.api_upgrade_level)
-  if(!a&&(zero(raw)||empty(raw))&&(zero(s?.api_upgrade_level)||empty(s?.api_upgrade_level))&&b){
-   skipped++
-   note('対象外','api_mst_shipupgrade.api_current_ship_id',raw)
-   note('対象外','api_mst_shipupgrade.api_upgrade_level',s.api_upgrade_level)
-   continue
-  }
-  if(!a)warn('api_mst_shipupgrade.api_current_ship_id',raw)
-  if(!b)warn('api_mst_shipupgrade.api_id',s?.api_id)
-  if(!l)warn('api_mst_shipupgrade.api_upgrade_level',s?.api_upgrade_level)
-  if(a)add(a,b,l)
- }
  let cache=new Map
  function reach(a){
   if(!cache.has(a)){
    let set=new Set([a])
-   for(let i of set)for(let [b] of edges.get(i)||[])set.add(b)
+   for(let i of set)if(edges.has(i))set.add(edges.get(i).to)
    cache.set(a,set)
   }
   return cache.get(a)
  }
  let lines=csv.trim().split(/\r?\n/),split=s=>s.split(',').map(x=>x.trim().replace(/^"|"$/g,''))
  check(split(lines.shift()).slice(0,5).join()==='固有ID,艦種,艦名,艦船ID,Lv','七四式の「データ用」CSVを選んでください')
- let seen=new Set,out=[],done=0
+ let seen=new Set,out=[],done=0,lv1=0
  for(let [i,line] of lines.entries()){
   let [uid,,name,master,level]=split(line),a=pos(master),lv=pos(level)
   check(pos(uid)&&a&&lv&&name&&!seen.has(+uid),'CSV '+(i+2)+' 行目の形式または固有ID重複を確認してください')
   seen.add(+uid)
-  let options=[]
+  if(lv===1){lv1++;continue}
+  let option
   function walk(id,path,levels){
    let missing=!names.has(id)
    if(missing||[...reach(id)].every(b=>names.has(b)&&reach(b).has(id))){
     if(!missing&&!levels.length)return
     let high=!missing&&levels.every(Boolean)?Math.max(...levels):null
-    options.push([missing?'ID不明':names.get(id)+' #'+id,missing?'—':levels.at(-1)??'?',high??'?',high?Math.max(0,high-lv):'?',!high?'要確認':lv>=high?'Lv達成・未改造':'育成中',path.slice(1).map((b,i)=>(levels[i]??'?')+' → '+(names.get(b)||'不明')).join(' / ')||'登録なし #'+id])
+    option=[missing?'ID不明':names.get(id)+' #'+id,missing?'—':levels.at(-1)??'?',high??'?',high?Math.max(0,high-lv):'?',!high?'要確認':lv>=high?'Lv達成・未改造':'育成中',path.slice(1).map((b,i)=>(levels[i]??'?')+' → '+(names.get(b)||'不明')).join(' / ')||'登録なし #'+id]
     return
    }
-   for(let [b,set] of edges.get(id)||[])if(!path.includes(b))walk(b,[...path,b],[...levels,set.size===1?[...set][0]:null])
+   let {to,level}=edges.get(id)
+   walk(to,[...path,to],[...levels,level])
   }
   walk(a,[a],[])
-  if(!options.length)done++
-  options.forEach((r,j)=>{if(options.length>1)r[4]='別候補 '+(j+1)+'・'+r[4];out.push([uid,name,lv,...r])})
+  if(option)out.push([uid,name,lv,...option])
+  else done++
  }
  check(seen.size,'CSVに艦がありません')
- return {out,done,total:seen.size,skipped,warnings,counts}
+ return {out,done,lv1,total:seen.size,warnings,counts}
 }
-function show({out,done,total,skipped,warnings,counts},prefix=''){
+let results=null,column=-1,direction=1
+const headers=[...document.querySelectorAll('thead th')]
+const collator=new Intl.Collator('ja',{numeric:true})
+const normalizeName=s=>s.normalize('NFKC').toLowerCase().trim()
+function render(){
  el('rows').replaceChildren()
- for(let r of out){let tr=el('rows').insertRow();for(let x of r)tr.insertCell().textContent=x}
+ if(!results){el('matches').textContent='';return}
+ let query=normalizeName(el('search').value)
+ let visible=results.filter(r=>normalizeName(r[1]).includes(query))
+ if(column>=0)visible.sort((a,b)=>{
+  let x=a[column],y=b[column]
+  if([0,2,4,5,6].includes(column)){
+   if(isNaN(x)||isNaN(y))return Number(isNaN(x))-Number(isNaN(y))
+   return direction*(x-y)
+  }
+  return direction*collator.compare(x,y)
+ })
+ el('matches').textContent=visible.length?new Set(visible.map(r=>r[0])).size+' 隻 ／ '+visible.length+' 行を表示':'該当する艦はありません'
+ for(let r of visible){let tr=el('rows').insertRow();for(let x of r)tr.insertCell().textContent=x}
+}
+headers.forEach((th,i)=>{
+ let button=document.createElement('button')
+ button.textContent=th.textContent
+ th.replaceChildren(button)
+ th.onclick=()=>{
+  direction=column===i?-direction:1
+  column=i
+  for(let h of headers)h.removeAttribute('aria-sort')
+  th.setAttribute('aria-sort',direction===1?'ascending':'descending')
+  render()
+ }
+})
+el('search').oninput=render
+function show({out,done,lv1,total,warnings,counts},prefix=''){
+ results=out
+ render()
  el('diag').textContent=[...counts].map(([k,n])=>k+' × '+n).join('\n')||'特記事項なし'
  el('diagnostics').open=warnings>0
- el('info').textContent=prefix+'入力 '+total+' 隻　／　未到達・要確認 '+(total-done)+' 隻　／　最高段階 '+done+' 隻を除外　／　改造元・Lv未設定 '+skipped+' 行を対象外'+(warnings?'　⚠ 要確認 '+warnings+' 項目。結果は暫定です。改造元不明の行は反映できません。':'')
+ el('info').textContent=prefix+'入力 '+total+' 隻　／　未到達・要確認 '+(total-done-lv1)+' 隻　／　現在Lv1 '+lv1+' 隻を除外　／　最高段階 '+done+' 隻を除外'+(warnings?'　⚠ 要確認 '+warnings+' 項目。結果は暫定です。マスター診断を確認してください。':'')
 }
 let token=0
 async function read(){
  el('diag').textContent='未読込';el('diagnostics').open=false
  let t=++token,m=el('m').files[0],f=el('f').files[0]
- el('rows').replaceChildren();el('info').textContent='2ファイルを選んでください'
+ results=null;render();el('info').textContent='2ファイルを選んでください'
  if(!m||!f)return
  try{
  let [json,buf]=await Promise.all([m.text(),f.arrayBuffer()])
@@ -142,8 +167,8 @@ el('m').onchange=el('f').onchange=read
 el('demo').onclick=()=>{
  token++;el('m').value=el('f').value=''
  let ships=['甲','甲改','甲改二','甲乙','甲丙','乙','乙改'].map((api_name,i)=>({api_id:i+1,api_name,api_aftershipid:String([2,3,4,3,0,7,0][i]),api_afterlv:[80,60,90,90,0,0,0][i]}))
- let r=analyze(JSON.stringify({api_mst_ship:ships,api_mst_shipupgrade:[{api_current_ship_id:2,api_id:5,api_upgrade_level:85}]}),'固有ID,艦種,艦名,艦船ID,Lv\n101,1,甲,1,81\n102,1,甲,1,10\n103,1,甲乙,4,90\n104,1,乙,6,40\n105,1,丙,99,30\n106,1,甲丙,5,99')
- check(r.done===2&&r.out.length===6&&r.out[0][4]===60&&r.out[0][5]===80&&r.out[0][6]===0&&r.out[3][6]===75&&r.out[4][5]==='?'&&r.out[5][7]==='要確認','テスト失敗')
+ let r=analyze(JSON.stringify({api_mst_ship:ships,api_mst_shipupgrade:[{api_current_ship_id:1,api_id:2,api_upgrade_level:1}]}),'固有ID,艦種,艦名,艦船ID,Lv\n101,1,甲,1,81\n102,1,甲,1,10\n103,1,甲乙,4,90\n104,1,乙,6,40\n105,1,丙,99,30\n106,1,甲丙,5,99')
+ check(r.done===2&&r.out.length===4&&r.out[0][4]===60&&r.out[0][5]===80&&r.out[0][6]===0&&r.out[1][6]===70&&r.out[2][5]==='?'&&r.out[3][7]==='要確認','テスト失敗')
  show(r,'合成テスト成功　｜　')
 }
 </script></html>
