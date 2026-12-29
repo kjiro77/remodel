@@ -12,4 +12,32 @@ with sync_playwright() as p:
  for enc in ['cp932','utf-8-sig','utf-16']:
   pick('f','固有ID,艦種,艦名,艦船ID,Lv,Exp\r\n11,1,A,1,41,0'.encode(enc));t.wait_for_selector('tbody tr');print(enc,t.inner_text('tbody'));assert 'Lv達成' in t.inner_text('tbody')
  pick('f','固有ID,艦種,艦名,Lv'.encode());t.wait_for_selector('text=七四式の「データ用」CSVを選んでください');assert not t.locator('tbody tr').count()
+ # Public sample shape, synthetic values only.
+ csv='固有ID,艦種,艦名,艦船ID,Lv\n123,1,架空艦,1,10\n124,1,別艦,2,20'.encode()
+ ships=[dict(api_id='1',api_aftershipid=' 2 ',api_afterlv='30'),dict(api_id=2,api_aftershipid='0',api_afterlv=0),dict(api_id=3)]
+ upgrades=[dict(api_current_ship_id=0,api_id=i+4,api_upgrade_level=0) for i in range(109)]
+ upgrades.append(dict(api_current_ship_id=' 1 ',api_id='3',api_upgrade_level='40'))
+ def master():
+  pick('m',b'svdata='+json.dumps(dict(api_data=dict(api_mst_ship=ships,api_mst_shipupgrade=upgrades))).encode())
+  t.wait_for_function("document.querySelector('#info').innerText.includes('入力 2 隻')")
+ pick('f',csv)
+ master()
+ assert '109 行' in t.inner_text('#info') and '暫定' not in t.inner_text('#info')
+ assert t.locator('tbody tr').count()==2 and '別候補' in t.inner_text('tbody')
+ assert t.locator('tbody tr td:nth-child(6)').all_inner_texts()==['30','40']
+ for x in ['0',None,'', '  ']:
+  upgrades.append(dict(api_current_ship_id=x,api_id=3,api_upgrade_level='0'))
+ upgrades.append(dict(api_id=3))
+ master()
+ assert '114 行' in t.inner_text('#info')
+ for x in [0,'SECRET',-1,True,[1],{}]:
+  upgrades.append(dict(api_current_ship_id=x,api_id=3,api_upgrade_level=55))
+ upgrades.append(dict(api_current_ship_id=2,api_id=None,api_upgrade_level=55))
+ ships.append(dict(api_id=4,api_aftershipid='SECRET'))
+ master()
+ diag=t.inner_text('#diag')
+ assert '暫定' in t.inner_text('#info') and '要確認' in t.inner_text('tbody')
+ assert all(x not in diag for x in ['SECRET','架空艦','123'])
+ assert 'api_mst_ship.api_aftershipid' in diag and 'api_mst_shipupgrade.api_id' in diag
+ print('v1.1.0 regression OK')
  b.close()

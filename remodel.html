@@ -1,6 +1,6 @@
 <!doctype html><html lang=ja><meta charset=utf-8>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
-<title>改造までの航程</title>
+<title>改造までの航程 v1.1.0</title>
 <style>
 body{margin:5vh auto;width:94%;max-width:1200px;background:#f0f5f7;color:#17384a;font:16px/1.7 Meiryo,sans-serif}
 section,details{background:white;padding:20px;border-radius:12px;margin:16px 0}
@@ -11,7 +11,7 @@ td,th{padding:10px;text-align:left;border-bottom:1px solid #dae5e7}td:nth-child(
 summary{cursor:pointer}#info{font-weight:bold}small{color:#456}
 </style>
 <small>七四式電子観測儀　／　ローカル専用</small>
-<h1>改造までの航程</h1>
+<h1>改造までの航程 v1.1.0</h1>
 <details open><summary>Windowsでの準備と更新</summary>
 <ol><li>このHTMLを保存して Edge または Chrome で開きます。通信・入力の書き換え・データ保存はしません。</li>
 <li>七四式の保存先から最新の「…S@api_start2@getData.json」を選びます。手元にない場合は設定の「通信内容を保存する」で Response のみを有効にし、通常のゲーム起動後に設定を戻します。Request は不要です。他の応答には個人情報が含まれ得るため、保存先は非公開にし、共有しないでください。改造追加などの更新後は再取得してください。</li>
@@ -20,6 +20,7 @@ summary{cursor:pointer}#info{font-weight:bold}small{color:#456}
 <label>② 所持艦<input type=file id=f accept=".csv"></label>
 <button id=demo>架空データで動作確認</button></section>
 <p id=info role=status>2ファイルを選ぶと自動で集計します。</p>
+<details id=diagnostics><summary>マスター診断（項目・型・件数のみ）</summary><pre id=diag>未読込</pre></details>
 <p>最終Lvは最後の改造条件、到達Lvは現在の形態からの経路で最も高い条件です。設計図・資材・装備などは別途確認してください。</p>
 <table><thead><tr><th>固有ID</th><th>現在</th><th>現在Lv</th><th>最高候補</th><th>最終Lv</th><th>到達Lv</th><th>残りLv</th><th>判定</th><th>経路（必要Lv → 艦名）</th></tr></thead><tbody id=rows></tbody></table>
 <details><summary>判定方法・出典・ライセンス</summary>
@@ -30,29 +31,58 @@ Window/FormShipGroup.cs、Observer/APIObserver.cs、Observer/kcsapi/api_start2/g
 固有ID・艦名・艦船ID・Lv と api_mst_ship の api_aftershipid / api_afterlv、api_mst_shipupgrade の api_current_ship_id → api_id / api_upgrade_level を使用します。両方の正の条件が矛盾した場合は不明とします。</p>
 本HTMLと合成例は 0BSD（複製・変更・配布自由、無保証）。外部コード・実ゲームデータは同梱していません。入力データの権利は各権利者に帰属します。</details>
 <script>
-const el=id=>document.getElementById(id), pos=x=>/^\d+$/.test(x)&&Number.isSafeInteger(+x)&&+x>0?+x:null
+const el=id=>document.getElementById(id), pos=x=>{if(typeof x==="string")x=x.trim();else if(typeof x!=="number")return null;return /^\d+$/.test(x)&&Number.isSafeInteger(+x)&&+x>0?+x:null}
 function check(ok,msg){if(!ok)throw Error(msg)}
 function analyze(json,csv){
  let obj=JSON.parse(json.trim().replace(/^svdata=/,'')),data=obj.api_data||obj
- let names=new Map, edges=new Map
- check(data.api_mst_ship?.length&&Array.isArray(data.api_mst_shipupgrade),'getData のマスターを選んでください')
+ let names=new Map, edges=new Map, counts=new Map, skipped=0, warnings=0
+ check(Array.isArray(data?.api_mst_ship)&&data.api_mst_ship.length&&Array.isArray(data.api_mst_shipupgrade),'getData のマスターを選んでください')
+ const empty=x=>x==null||typeof x==='string'&&!x.trim()
+ const zero=x=>x===0||typeof x==='string'&&/^0+$/.test(x.trim())
+ function shape(x){
+  if(x===undefined)return '欠落'
+  if(x===null)return 'null'
+  if(Array.isArray(x))return '配列'
+  let type=typeof x
+  if(type!=='string'&&type!=='number')return type
+  return type+'（'+(empty(x)?'空':zero(x)?'0':pos(x)?'正整数':'その他')+'）'
+ }
+ function note(kind,key,x){
+  let label=kind+' '+key+' '+shape(x)
+  counts.set(label,(counts.get(label)||0)+1)
+ }
+ function warn(key,x){warnings++;note('要確認',key,x)}
  function add(a,b,l){
-  a=pos(a);b=pos(b);l=pos(l)
-  check(a&&b,'改造IDが不正です')
   if(!edges.has(a))edges.set(a,new Map)
   let e=edges.get(a)
   if(!e.has(b))e.set(b,new Set)
   if(l)e.get(b).add(l)
  }
  for(let s of data.api_mst_ship){
-  let id=pos(s.api_id)
-  check(id&&!names.has(id),'マスターID異常')
+  let id=pos(s?.api_id)
+  if(!id){warn('api_mst_ship.api_id',s?.api_id);continue}
+  check(!names.has(id),'マスターID重複')
   names.set(id,s.api_name||'#'+id)
-  if(+s.api_aftershipid===0||s.api_aftershipid==null){
-   if(pos(s.api_afterlv))add(id,Number.MAX_SAFE_INTEGER,s.api_afterlv)
-  }else add(id,s.api_aftershipid,s.api_afterlv)
+  let raw=s.api_aftershipid,b=pos(raw),l=pos(s.api_afterlv)
+  if(!b&&(empty(raw)||zero(raw))&&!l&&(empty(s.api_afterlv)||zero(s.api_afterlv)))continue
+  if(!b)warn('api_mst_ship.api_aftershipid',raw)
+  if(!l)warn('api_mst_ship.api_afterlv',s.api_afterlv)
+  add(id,b,l)
  }
- for(let s of data.api_mst_shipupgrade)add(s.api_current_ship_id,s.api_id,s.api_upgrade_level)
+ check(names.size,'有効な api_mst_ship.api_id がありません')
+ for(let s of data.api_mst_shipupgrade){
+  let raw=s?.api_current_ship_id,a=pos(raw),b=pos(s?.api_id),l=pos(s?.api_upgrade_level)
+  if(!a&&(zero(raw)||empty(raw))&&(zero(s?.api_upgrade_level)||empty(s?.api_upgrade_level))&&b){
+   skipped++
+   note('対象外','api_mst_shipupgrade.api_current_ship_id',raw)
+   note('対象外','api_mst_shipupgrade.api_upgrade_level',s.api_upgrade_level)
+   continue
+  }
+  if(!a)warn('api_mst_shipupgrade.api_current_ship_id',raw)
+  if(!b)warn('api_mst_shipupgrade.api_id',s?.api_id)
+  if(!l)warn('api_mst_shipupgrade.api_upgrade_level',s?.api_upgrade_level)
+  if(a)add(a,b,l)
+ }
  let cache=new Map
  function reach(a){
   if(!cache.has(a)){
@@ -85,15 +115,18 @@ function analyze(json,csv){
   options.forEach((r,j)=>{if(options.length>1)r[4]='別候補 '+(j+1)+'・'+r[4];out.push([uid,name,lv,...r])})
  }
  check(seen.size,'CSVに艦がありません')
- return {out,done,total:seen.size}
+ return {out,done,total:seen.size,skipped,warnings,counts}
 }
-function show({out,done,total},prefix=''){
+function show({out,done,total,skipped,warnings,counts},prefix=''){
  el('rows').replaceChildren()
  for(let r of out){let tr=el('rows').insertRow();for(let x of r)tr.insertCell().textContent=x}
- el('info').textContent=prefix+'入力 '+total+' 隻　／　未到達・要確認 '+(total-done)+' 隻　／　最高段階 '+done+' 隻を除外'
+ el('diag').textContent=[...counts].map(([k,n])=>k+' × '+n).join('\n')||'特記事項なし'
+ el('diagnostics').open=warnings>0
+ el('info').textContent=prefix+'入力 '+total+' 隻　／　未到達・要確認 '+(total-done)+' 隻　／　最高段階 '+done+' 隻を除外　／　改造元・Lv未設定 '+skipped+' 行を対象外'+(warnings?'　⚠ 要確認 '+warnings+' 項目。結果は暫定です。改造元不明の行は反映できません。':'')
 }
 let token=0
 async function read(){
+ el('diag').textContent='未読込';el('diagnostics').open=false
  let t=++token,m=el('m').files[0],f=el('f').files[0]
  el('rows').replaceChildren();el('info').textContent='2ファイルを選んでください'
  if(!m||!f)return
@@ -103,7 +136,7 @@ async function read(){
  let b=new Uint8Array(buf),csv=new TextDecoder(b[0]===255?'utf-16le':'utf8').decode(buf)
  if(!csv.includes('固有ID'))csv=new TextDecoder('shift_jis').decode(buf)
  show(analyze(json,csv))
- }catch(e){el('info').textContent=e instanceof SyntaxError?'JSONを読み込めません':e.message}
+ }catch(e){el('info').textContent=e instanceof SyntaxError?'JSONを読み込めません':e.constructor===Error?e.message:'入力の構造を確認してください'}
 }
 el('m').onchange=el('f').onchange=read
 el('demo').onclick=()=>{

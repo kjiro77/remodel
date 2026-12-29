@@ -55,3 +55,19 @@ git bundle verify ../remodel-next.bundle
 ```
 
 本体・文書・合成テストは [0BSD](https://spdx.org/licenses/0BSD.html) です。複製、改変、配布は自由で無保証です。外部コードや実ゲームデータは同梱しません。入力データの権利は各権利者に帰属します。
+
+## v1.1.0 への更新
+
+単体版は remodel-v1.1.0.html を開き、見出しの版を確認し、元のJSONとCSVを選び直します。入力の編集は不要です。
+
+初版の履歴を復元済みなら、新しいZIPを別フォルダーに展開し、既存の remodel フォルダーで次を実行します。パスは展開先に合わせます。main 以外、未保存の変更あり、または履歴が分岐した場合は上書きせずに差分を確認します。
+
+```powershell
+git status -sb
+git fetch ../remodel-v1.1.0/remodel.bundle main
+git merge --ff-only FETCH_HEAD
+```
+
+[公開マスター例](https://github.com/kcwiki/kancolle-data/blob/master/api/api_start2.json)では api_mst_shipupgrade の392行中109行で api_current_ship_id と api_upgrade_level がともに0でした。初版で同じエラーを再現しました。個別の実ファイルで同じ原因とは限りません。七四式の ShipDataMaster.cs は api_aftershipid を文字列から整数に変換し、getData.cs は改造元・先・Lvを整数として扱います。
+
+改造先が正の整数で、改造元とLvがともに0または未設定（空白、空文字、null、欠落）の行は経路を作らず件数だけ表示します。正の整数は数値と数字列に対応します。異常な改造先は要確認の経路に残し、改造元が判別できない異常行は暫定結果の警告を表示します。再発時は「マスター診断」の項目・型・件数だけをお知らせください。画面全体、ファイル名、JSON・CSVの共有は不要です。公開例は同梱していません。
