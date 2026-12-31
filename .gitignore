@@ -6,3 +6,7 @@
 !/tests/
 /tests/*
 !/tests/test_synthetic.py
+!/tests/test_logbook.js
+!/script/
+/script/*
+!/script/ship_remodel_final.js

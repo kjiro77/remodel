@@ -1,8 +1,37 @@
 # 改造までの航程
 
-七四式電子観測儀の既存出力で、最高改造までの残りLvを調べます。配布用本体とソースは同じ remodel.html です。ビルドやサーバーは不要です。
+最高改造までの残りLvを調べます。航海日誌拡張版では艦娘一覧に列を追加できます。七四式電子観測儀では従来どおり単体の remodel.html を使えます。どちらもビルドやサーバーは不要です。
 
-## Windowsで使う
+## 航海日誌拡張版で使う
+
+1. [にしくま氏メンテ版](https://github.com/Nishisonic/logbook) の logbook.jar と同じ場所にある script フォルダーへ、[ship_remodel_final.js](script/ship_remodel_final.js) だけをコピーします。既存の ship_remodel.js と utils.js は残してください。
+2. 航海日誌を起動し直して艦娘一覧を開きます。JSONの選択やCSV出力は不要です。追加列を外すには、航海日誌を終了し、追加したファイルだけを script フォルダーの外へ移して再起動します。
+
+| 追加列 | 表示内容 |
+|---|---|
+| 最高改造 | 改造先を順にたどって到達する艦名。循環する場合は最初に入った形態 |
+| 最終Lv | 最後の改造に必要なLv |
+| 到達Lv | 経路上で最も高い必要Lv。循環内の変更は含めません |
+| 残りLv | 到達Lvから現在Lvを引いた値。達成済みなら0 |
+| 改造判定 | 育成中、Lv達成・未改造、要確認 |
+
+現在Lv1と最高段階の艦は一覧に残り、追加5列が空欄になります。マスターの改造先や必要Lvが不明なら「要確認」とし、計算できない数値は空欄にします。資材や設計図などの所持状況は判定しません。検索・並べ替えには航海日誌側の機能を使います。
+
+### 航海日誌版のテスト
+
+リポジトリ直下からPowerShellで実行します。下記のパスを航海日誌の設置先に合わせてください。同梱のJavaとNashorn、utils.js、ShipInfoDtoを使い、改造先の検索を架空データに置き換えます。ゲームへの接続は不要です。
+
+```powershell
+$repo = $PWD.Path
+Push-Location 'C:\tools\pv\win-x64-ex'
+try {
+    & .\runtime\bin\java.exe "-Dfile.encoding=UTF-8" -cp "logbook.jar;logbook_lib/*" org.openjdk.nashorn.tools.Shell "$repo\script\ship_remodel_final.js" "$repo\tests\test_logbook.js"
+} finally {
+    Pop-Location
+}
+```
+
+## HTML版をWindowsで使う
 
 1. ZIPを展開し、remodel.html を Edge または Chrome で開きます。「架空データで動作確認」で入力6隻、除外2隻になることを確認できます。
 2. 七四式の保存先にある最新の …S@api_start2@getData.json を選びます。ない場合は七四式の「通信内容を保存する」で Response のみを一時的に有効にし、通常起動後に設定を戻します。Request は不要です。ほかの応答に個人情報が含まれることがあります。保存先はリポジトリや共有フォルダーの外にしてください。
@@ -40,7 +69,7 @@ git log --oneline
 
 origin はローカルのbundleへの参照です。削除後も履歴は残ります。以後はこの作業ツリーで編集します。実データをコミットしないよう .gitignore は許可リスト方式です。新規ソースを追加するときは個別に許可してください。
 
-## テストと再配布
+## HTML版のテストと再配布
 
 通常利用にPythonは不要です。自動テストには Python 3 と Playwright が必要です。以下の初回セットアップは開発環境でパッケージを取得します。Chromium導入済みなら環境変数 CHROMIUM_PATH に実行ファイルのパスを指定してブラウザーの導入を省けます。
 
