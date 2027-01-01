@@ -20,13 +20,13 @@ th button::after{content:' ↕'}th[aria-sort=ascending] button::after{content:' 
 <h1>改造までの航程 v1.1.0</h1>
 <details open><summary>Windowsでの準備と更新</summary>
 <ol><li>このHTMLを保存して Edge または Chrome で開きます。通信や入力の書き換えは行いません。</li>
-<li>七四式の保存先から最新の「…S@api_start2@getData.json」を選びます。手元にない場合は設定の「通信内容を保存する」で Response のみを有効にし、通常のゲーム起動後に設定を戻します。Request は不要です。他の応答には個人情報が含まれ得るため、保存先は非公開にし、共有しないでください。改造追加などの更新後は再取得してください。</li>
-<li>艦船グループで全所持艦を表示し、CSV出力で「データ用」「全て出力」を指定します。絞り込み中は表示中の艦だけが対象です。育成後は新しく出力したCSVを選びます。</li></ol></details>
+<li>「…S@api_start2@getData.json」の保存フォルダーを選びます。手元にない場合は設定の「通信内容を保存する」で Response のみを有効にし、通常のゲーム起動後に設定を戻します。Request は不要です。他の応答には個人情報が含まれ得るため、保存先は非公開にし、共有しないでください。改造追加などの更新後は再取得してください。</li>
+<li>艦船グループで全所持艦を表示し、CSV出力で「データ用」「全て出力」を指定します。絞り込み中は表示中の艦だけが対象です。CSVの保存フォルダーを選び、育成後は同じフォルダーに再出力してください。</li></ol></details>
 <section>
 <div id=remember hidden>
-<p>選んだファイルへの参照をこのブラウザーに記憶します。ファイルの内容は保存しません。</p>
-<p><button id=pickM>① 改造マスターを選択</button> <span id=nameM></span> <button id=allowM hidden>マスターの読込を許可</button></p>
-<p><button id=pickF>② 所持艦CSVを選択</button> <span id=nameF></span> <button id=allowF hidden>CSVの読込を許可</button></p>
+<p>保存先フォルダーを記憶し、起動時と再読み込み時に直下から更新日時が最新のマスターとデータ用CSVを探します。ファイルの内容は保存しません。</p>
+<p><button id=pickM>① 改造マスターのフォルダーを選択</button> <span id=nameM></span> <button id=allowM hidden>マスターの読込を許可</button></p>
+<p><button id=pickF>② 所持艦CSVのフォルダーを選択</button> <span id=nameF></span> <button id=allowF hidden>CSVの読込を許可</button></p>
 <button id=refresh>再読み込み</button> <button id=forget>記憶を解除</button>
 </div>
 <p id=storage role=status></p>
@@ -53,6 +53,14 @@ Window/FormShipGroup.cs、Observer/APIObserver.cs、Observer/kcsapi/api_start2/g
 <script>
 const el=id=>document.getElementById(id), pos=x=>{if(typeof x==="string")x=x.trim();else if(typeof x!=="number")return null;return /^\d+$/.test(x)&&Number.isSafeInteger(+x)&&+x>0?+x:null}
 function check(ok,msg){if(!ok)throw Error(msg)}
+function split(s){return s.split(',').map(x=>x.trim().replace(/^"|"$/g,''))}
+function isFleetHeader(line){
+ return split(line).slice(0,5).join()==='固有ID,艦種,艦名,艦船ID,Lv'
+}
+function decodeCsv(buf){
+ let b=new Uint8Array(buf),csv=new TextDecoder(b[0]===255?'utf-16le':'utf8').decode(buf)
+ return csv.includes('固有ID')?csv:new TextDecoder('shift_jis').decode(buf)
+}
 function analyze(json,csv){
  let obj=JSON.parse(json.trim().replace(/^svdata=/,'')),data=obj.api_data||obj
  let names=new Map, edges=new Map, counts=new Map, warnings=0
@@ -93,8 +101,8 @@ function analyze(json,csv){
   }
   return cache.get(a)
  }
- let lines=csv.trim().split(/\r?\n/),split=s=>s.split(',').map(x=>x.trim().replace(/^"|"$/g,''))
- check(split(lines.shift()).slice(0,5).join()==='固有ID,艦種,艦名,艦船ID,Lv','七四式の「データ用」CSVを選んでください')
+ let lines=csv.trim().split(/\r?\n/)
+ check(isFleetHeader(lines.shift()),'七四式の「データ用」CSVを選んでください')
  let seen=new Set,out=[],done=0,lv1=0
  for(let [i,line] of lines.entries()){
   let [uid,,name,master,level]=split(line),a=pos(master),lv=pos(level)
@@ -169,9 +177,7 @@ async function read(m,f){
  try{
  let [json,buf]=await Promise.all([m.text(),f.arrayBuffer()])
  if(t!==token)return
- let b=new Uint8Array(buf),csv=new TextDecoder(b[0]===255?'utf-16le':'utf8').decode(buf)
- if(!csv.includes('固有ID'))csv=new TextDecoder('shift_jis').decode(buf)
- show(analyze(json,csv))
+ show(analyze(json,decodeCsv(buf)))
  }catch(e){if(t===token)el('info').textContent=e instanceof SyntaxError?'JSONを読み込めません':e.constructor===Error?e.message:'ファイルを確認して再選択してください'}
 }
 el('m').onchange=el('f').onchange=()=>read(el('m').files[0],el('f').files[0])
@@ -193,11 +199,30 @@ function updateNames(){
   el('allow'+k).hidden=true
  }
 }
+async function latestFile(dir,k,t){
+ let candidates=[]
+ let pattern=k==='M'?/S@api_start2@getData\.json$/i:/\.csv$/i
+ for await(let entry of dir.values()){
+  if(t!==token)return
+  if(entry.kind!=='file')continue
+  if(!pattern.test(entry.name))continue
+  try{candidates.push(await entry.getFile())}
+  catch(e){if(e.name!=='NotFoundError')throw e}
+ }
+ candidates.sort((a,b)=>b.lastModified-a.lastModified||collator.compare(b.name,a.name))
+ for(let file of candidates){
+  if(t!==token)return
+  if(k==='M')return file
+  let prefix=decodeCsv(await file.slice(0,4096).arrayBuffer())
+  if(isFleetHeader(prefix.split(/\r?\n/,1)[0]))return file
+ }
+}
 async function refresh(){
  el('m').value=el('f').value=''
  read()
  let t=token,files={}
  updateNames()
+ el('info').textContent='保存先を確認中…'
  for(let k of keys){
   let h=handles[k]
   if(!h)continue
@@ -207,7 +232,14 @@ async function refresh(){
    if(permission!=='granted'){
     el('allow'+k).hidden=false
     el('name'+k).textContent+='（許可または再選択が必要）'
-   }else files[k]=await h.getFile()
+   }else{
+    let file=await latestFile(h,k,t)
+    if(t!==token)return
+    if(file){
+     files[k]=file
+     el('name'+k).textContent+=' ／ '+file.name+'（'+new Date(file.lastModified).toLocaleString('ja-JP')+'）'
+    }else el('name'+k).textContent+=k==='M'?'（マスターなし）':'（データ用CSVなし）'
+   }
   }catch{
    if(t!==token)return
    el('name'+k).textContent+='（読み込めません。再選択してください）'
@@ -215,6 +247,7 @@ async function refresh(){
   if(t!==token)return
  }
  if(files.M&&files.F)await read(files.M,files.F)
+ else el('info').textContent='両方の保存先と読み取り許可を確認してください。'
 }
 async function saveSelection(next){
  try{
@@ -227,9 +260,8 @@ async function saveSelection(next){
 for(let k of keys){
  el('pick'+k).onclick=async()=>{
   try{
-   let accept=k==='M'?{'application/json':['.json']}:{'text/csv':['.csv']}
-   let [file]=await window.showOpenFilePicker({types:[{accept}]})
-   await saveSelection({...handles,[k]:file})
+   let dir=await window.showDirectoryPicker({id:'remodel-'+k,mode:'read'})
+   await saveSelection({...handles,[k]:dir})
   }catch(e){
    if(e.name!=='AbortError')el('storage').textContent='選択できません。「今回だけファイルを選ぶ」をお試しください。'
   }
@@ -243,7 +275,7 @@ el('refresh').onclick=refresh
 el('forget').onclick=()=>saveSelection(null)
 async function restore(){
  try{
-  if(!window.showOpenFilePicker||!window.indexedDB)throw Error()
+  if(!window.showDirectoryPicker||!window.indexedDB)throw Error()
   db=await new Promise((resolve,reject)=>{
    let req=indexedDB.open('remodel-files',1)
    req.onupgradeneeded=()=>req.result.createObjectStore('files')
@@ -251,6 +283,11 @@ async function restore(){
    req.onerror=()=>reject(req.error)
   })
   handles=await storeHandles()||{}
+  if(Object.values(handles).some(h=>h.kind!=='directory')){
+   await storeHandles(null)
+   handles={}
+   el('storage').textContent='ファイル単位からフォルダー単位に変わりました。初回のみ保存先を選択してください。'
+  }
   el('remember').hidden=false
   updateNames()
   if(token===0){

@@ -63,7 +63,7 @@ with sync_playwright() as p:
  t.click('th:first-child button')
  assert levels()==['2','10']
  print('Lv1 exclusion, search and sort OK')
- # Feed the picker real local handles through a synthetic drop on file://.
+ # Simulate an upgrade from stored file handles on file://.
  t.wait_for_selector('#remember')
  with TemporaryDirectory() as tmp:
   paths=[Path(tmp)/name for name in ('master.json','fleet.csv')]
@@ -74,61 +74,66 @@ with sync_playwright() as p:
    window.ondrop=e=>{
      e.preventDefault()
      const picks=Array.from(e.dataTransfer.items,i=>i.getAsFileSystemHandle())
-     window.showOpenFilePicker=async()=>[await picks.shift()]
+     window.previous=Promise.all(picks)
    }
   }""")
   session=t.context.new_cdp_session(t)
   for event in ['dragEnter','dragOver','drop']:
    session.send('Input.dispatchDragEvent',dict(type=event,x=50,y=50,data=dict(items=[],files=list(map(str,paths)),dragOperationsMask=1)))
-  t.click('#pickM')
-  t.wait_for_selector('#nameM:text("master.json")')
-  t.click('#pickF')
-  t.wait_for_selector('tbody td:text("架空艦")')
+  t.evaluate("async()=>{const [M,F]=await window.previous; await storeHandles({M,F})}")
   t.reload()
-  t.wait_for_selector('#nameF:text("fleet.csv")')
-  t.wait_for_function("document.querySelector('tbody tr') || !document.querySelector('#allowM').hidden")
-  t.click('#forget')
-  t.wait_for_selector('#storage:text("解除")')
-  print('Local file handle restore OK')
+  t.wait_for_selector('#storage:text("フォルダー単位")')
+  assert t.evaluate('async()=> (await storeHandles())===undefined')
+  assert not levels()
+  print('Local migration OK')
  # Browser-managed temporary files need a secure test origin. No network requests.
  t.route('https://remodel.test/',lambda route:route.fulfill(path='remodel.html',content_type='text/html; charset=utf-8'))
  t.goto('https://remodel.test/')
  t.wait_for_selector('#remember')
  t.evaluate("""async () => {
-   const dir=await navigator.storage.getDirectory()
-   window.writeFixture=async (name,data)=>{
+   const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('exports',{create:true})
+   const masters=await dir.getDirectoryHandle('masters',{create:true})
+   const writeFixture=async (dir,name,data)=>{
      const h=await dir.getFileHandle(name,{create:true})
      const w=await h.createWritable()
      await w.write(data)
      await w.close()
      return h
    }
-   const picks=[
-     await writeFixture('test.json',JSON.stringify({api_mst_ship:[
-       {api_id:1,api_aftershipid:2,api_afterlv:40},{api_id:2,api_name:'改'}]})),
-     await writeFixture('test.csv','固有ID,艦種,艦名,艦船ID,Lv\\n1,1,甲,1,10')]
-   window.showOpenFilePicker=async()=>[picks.shift()]
+   await writeFixture(masters,'testS@api_start2@getData.json',JSON.stringify({api_mst_ship:[
+       {api_id:1,api_aftershipid:2,api_afterlv:40},{api_id:2,api_name:'改'}]}))
+   await writeFixture(dir,'test.csv','固有ID,艦種,艦名,艦船ID,Lv\\n1,1,甲,1,10')
+   await writeFixture(masters,'other.json','{}')
+   await writeFixture(dir,'zzz.csv','not a fleet')
+   window.showDirectoryPicker=async({id})=>id==='remodel-M'?masters:dir
  }""")
  t.click('#pickM')
- t.wait_for_selector('#nameM:text("test.json")')
+ t.wait_for_selector('#nameM:text("masters")')
  t.click('#pickF')
  t.wait_for_selector('tbody tr')
  t.reload()
  t.wait_for_selector('tbody tr')
  assert levels()==['10']
  t.evaluate("""async()=>{
-   const dir=await navigator.storage.getDirectory()
-   const w=await (await dir.getFileHandle('test.csv')).createWritable()
+   const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('exports')
+   const masters=await dir.getDirectoryHandle('masters')
+   const m=await (await masters.getFileHandle('zzS@api_start2@getData.json',{create:true})).createWritable()
+   await m.write(JSON.stringify({api_mst_ship:[{api_id:1,api_aftershipid:2,api_afterlv:55},{api_id:2}]}))
+   await m.close()
+   const w=await (await dir.getFileHandle('new.csv',{create:true})).createWritable()
    await w.write('固有ID,艦種,艦名,艦船ID,Lv\\n1,1,甲,1,25')
    await w.close()
  }""")
  t.click('#refresh')
  t.wait_for_selector('tbody td:nth-child(3):text("25")')
+ assert t.inner_text('tbody td:nth-child(6)')=='55'
+ t.reload()
+ t.wait_for_selector('tbody td:nth-child(3):text("25")')
  t.evaluate("""()=>{
-   FileSystemFileHandle.prototype.queryPermission=async function(){
-     return this.name==='test.csv'&&!window.allowed?'prompt':'granted'
+   FileSystemDirectoryHandle.prototype.queryPermission=async function(){
+     return this.name==='exports'&&!window.allowed?'prompt':'granted'
    }
-   FileSystemFileHandle.prototype.requestPermission=async()=>{window.allowed=true;return 'granted'}
+   FileSystemDirectoryHandle.prototype.requestPermission=async()=>{window.allowed=true;return 'granted'}
  }""")
  t.click('#refresh')
  t.wait_for_selector('#allowF')
@@ -136,9 +141,13 @@ with sync_playwright() as p:
  t.click('#allowF')
  t.wait_for_selector('tbody tr')
  assert levels()==['25']
- t.evaluate("async()=> (await navigator.storage.getDirectory()).removeEntry('test.csv')")
+ t.evaluate("""async()=>{
+   const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('exports')
+   await dir.removeEntry('test.csv')
+   await dir.removeEntry('new.csv')
+ }""")
  t.click('#refresh')
- t.wait_for_selector('#nameF:text("再選択")')
+ t.wait_for_selector('#nameF:text("データ用CSVなし")')
  assert not levels()
  t.click('#forget')
  t.wait_for_selector('#storage:text("解除")')
@@ -146,5 +155,5 @@ with sync_playwright() as p:
  t.wait_for_selector('#remember')
  assert t.inner_text('#nameM')==t.inner_text('#nameF')=='未選択'
  assert not levels()
- print('File handle restore, refresh, permission, missing file and forget OK')
+ print('Folder restore, refresh, permission, missing file and forget OK')
  b.close()
