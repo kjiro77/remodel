@@ -3,6 +3,7 @@ import os
 from playwright.sync_api import sync_playwright
 from pathlib import Path
 import json
+from tempfile import TemporaryDirectory
 with sync_playwright() as p:
  b=p.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
  t=b.new_page(offline=True);t.set_default_timeout(3000);t.on('pageerror',lambda e:print(e))
@@ -62,4 +63,88 @@ with sync_playwright() as p:
  t.click('th:first-child button')
  assert levels()==['2','10']
  print('Lv1 exclusion, search and sort OK')
+ # Feed the picker real local handles through a synthetic drop on file://.
+ t.wait_for_selector('#remember')
+ with TemporaryDirectory() as tmp:
+  paths=[Path(tmp)/name for name in ('master.json','fleet.csv')]
+  paths[0].write_text(json.dumps(dict(api_mst_ship=ships)),encoding='utf8')
+  paths[1].write_bytes(csv)
+  t.evaluate("""()=>{
+   window.ondragover=e=>e.preventDefault()
+   window.ondrop=e=>{
+     e.preventDefault()
+     const picks=Array.from(e.dataTransfer.items,i=>i.getAsFileSystemHandle())
+     window.showOpenFilePicker=async()=>[await picks.shift()]
+   }
+  }""")
+  session=t.context.new_cdp_session(t)
+  for event in ['dragEnter','dragOver','drop']:
+   session.send('Input.dispatchDragEvent',dict(type=event,x=50,y=50,data=dict(items=[],files=list(map(str,paths)),dragOperationsMask=1)))
+  t.click('#pickM')
+  t.wait_for_selector('#nameM:text("master.json")')
+  t.click('#pickF')
+  t.wait_for_selector('tbody td:text("架空艦")')
+  t.reload()
+  t.wait_for_selector('#nameF:text("fleet.csv")')
+  t.wait_for_function("document.querySelector('tbody tr') || !document.querySelector('#allowM').hidden")
+  t.click('#forget')
+  t.wait_for_selector('#storage:text("解除")')
+  print('Local file handle restore OK')
+ # Browser-managed temporary files need a secure test origin. No network requests.
+ t.route('https://remodel.test/',lambda route:route.fulfill(path='remodel.html',content_type='text/html; charset=utf-8'))
+ t.goto('https://remodel.test/')
+ t.wait_for_selector('#remember')
+ t.evaluate("""async () => {
+   const dir=await navigator.storage.getDirectory()
+   window.writeFixture=async (name,data)=>{
+     const h=await dir.getFileHandle(name,{create:true})
+     const w=await h.createWritable()
+     await w.write(data)
+     await w.close()
+     return h
+   }
+   const picks=[
+     await writeFixture('test.json',JSON.stringify({api_mst_ship:[
+       {api_id:1,api_aftershipid:2,api_afterlv:40},{api_id:2,api_name:'改'}]})),
+     await writeFixture('test.csv','固有ID,艦種,艦名,艦船ID,Lv\\n1,1,甲,1,10')]
+   window.showOpenFilePicker=async()=>[picks.shift()]
+ }""")
+ t.click('#pickM')
+ t.wait_for_selector('#nameM:text("test.json")')
+ t.click('#pickF')
+ t.wait_for_selector('tbody tr')
+ t.reload()
+ t.wait_for_selector('tbody tr')
+ assert levels()==['10']
+ t.evaluate("""async()=>{
+   const dir=await navigator.storage.getDirectory()
+   const w=await (await dir.getFileHandle('test.csv')).createWritable()
+   await w.write('固有ID,艦種,艦名,艦船ID,Lv\\n1,1,甲,1,25')
+   await w.close()
+ }""")
+ t.click('#refresh')
+ t.wait_for_selector('tbody td:nth-child(3):text("25")')
+ t.evaluate("""()=>{
+   FileSystemFileHandle.prototype.queryPermission=async function(){
+     return this.name==='test.csv'&&!window.allowed?'prompt':'granted'
+   }
+   FileSystemFileHandle.prototype.requestPermission=async()=>{window.allowed=true;return 'granted'}
+ }""")
+ t.click('#refresh')
+ t.wait_for_selector('#allowF')
+ assert not levels()
+ t.click('#allowF')
+ t.wait_for_selector('tbody tr')
+ assert levels()==['25']
+ t.evaluate("async()=> (await navigator.storage.getDirectory()).removeEntry('test.csv')")
+ t.click('#refresh')
+ t.wait_for_selector('#nameF:text("再選択")')
+ assert not levels()
+ t.click('#forget')
+ t.wait_for_selector('#storage:text("解除")')
+ t.reload()
+ t.wait_for_selector('#remember')
+ assert t.inner_text('#nameM')==t.inner_text('#nameF')=='未選択'
+ assert not levels()
+ print('File handle restore, refresh, permission, missing file and forget OK')
  b.close()

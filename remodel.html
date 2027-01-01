@@ -14,15 +14,26 @@ th button:hover,th[aria-sort] button{background:#086457}
 th button::after{content:' ↕'}th[aria-sort=ascending] button::after{content:' ↑'}th[aria-sort=descending] button::after{content:' ↓'}
 #search{display:inline-block;margin:0 10px;padding:7px;border:1px solid #789;border-radius:5px;font:inherit}
 .table-wrap{overflow-x:auto}
+[hidden]{display:none}
 </style>
 <small>七四式電子観測儀　／　ローカル専用</small>
 <h1>改造までの航程 v1.1.0</h1>
 <details open><summary>Windowsでの準備と更新</summary>
-<ol><li>このHTMLを保存して Edge または Chrome で開きます。通信・入力の書き換え・データ保存はしません。</li>
+<ol><li>このHTMLを保存して Edge または Chrome で開きます。通信や入力の書き換えは行いません。</li>
 <li>七四式の保存先から最新の「…S@api_start2@getData.json」を選びます。手元にない場合は設定の「通信内容を保存する」で Response のみを有効にし、通常のゲーム起動後に設定を戻します。Request は不要です。他の応答には個人情報が含まれ得るため、保存先は非公開にし、共有しないでください。改造追加などの更新後は再取得してください。</li>
 <li>艦船グループで全所持艦を表示し、CSV出力で「データ用」「全て出力」を指定します。絞り込み中は表示中の艦だけが対象です。育成後は新しく出力したCSVを選びます。</li></ol></details>
-<section><label>① 改造マスター<input type=file id=m accept=".json"></label>
+<section>
+<div id=remember hidden>
+<p>選んだファイルへの参照をこのブラウザーに記憶します。ファイルの内容は保存しません。</p>
+<p><button id=pickM>① 改造マスターを選択</button> <span id=nameM></span> <button id=allowM hidden>マスターの読込を許可</button></p>
+<p><button id=pickF>② 所持艦CSVを選択</button> <span id=nameF></span> <button id=allowF hidden>CSVの読込を許可</button></p>
+<button id=refresh>再読み込み</button> <button id=forget>記憶を解除</button>
+</div>
+<p id=storage role=status></p>
+<details id=manual open><summary>今回だけファイルを選ぶ（記憶しない）</summary>
+<label>① 改造マスター<input type=file id=m accept=".json"></label>
 <label>② 所持艦<input type=file id=f accept=".csv"></label>
+</details>
 <button id=demo>架空データで動作確認</button></section>
 <p id=info role=status>2ファイルを選ぶと自動で集計します。</p>
 <details id=diagnostics><summary>マスター診断（項目・型・件数のみ）</summary><pre id=diag>未読込</pre></details>
@@ -150,9 +161,9 @@ function show({out,done,lv1,total,warnings,counts},prefix=''){
  el('info').textContent=prefix+'入力 '+total+' 隻　／　未到達・要確認 '+(total-done-lv1)+' 隻　／　現在Lv1 '+lv1+' 隻を除外　／　最高段階 '+done+' 隻を除外'+(warnings?'　⚠ 要確認 '+warnings+' 項目。結果は暫定です。マスター診断を確認してください。':'')
 }
 let token=0
-async function read(){
+async function read(m,f){
  el('diag').textContent='未読込';el('diagnostics').open=false
- let t=++token,m=el('m').files[0],f=el('f').files[0]
+ let t=++token
  results=null;render();el('info').textContent='2ファイルを選んでください'
  if(!m||!f)return
  try{
@@ -161,9 +172,94 @@ async function read(){
  let b=new Uint8Array(buf),csv=new TextDecoder(b[0]===255?'utf-16le':'utf8').decode(buf)
  if(!csv.includes('固有ID'))csv=new TextDecoder('shift_jis').decode(buf)
  show(analyze(json,csv))
- }catch(e){el('info').textContent=e instanceof SyntaxError?'JSONを読み込めません':e.constructor===Error?e.message:'入力の構造を確認してください'}
+ }catch(e){if(t===token)el('info').textContent=e instanceof SyntaxError?'JSONを読み込めません':e.constructor===Error?e.message:'ファイルを確認して再選択してください'}
 }
-el('m').onchange=el('f').onchange=read
+el('m').onchange=el('f').onchange=()=>read(el('m').files[0],el('f').files[0])
+
+// ファイル本体は保存せず、読み取り用ハンドルだけを保持する。
+let db,handles={},keys=['M','F']
+function storeHandles(value){
+ return new Promise((resolve,reject)=>{
+  let tx=db.transaction('files',value===undefined?'readonly':'readwrite')
+  let store=tx.objectStore('files')
+  let req=value===undefined?store.get('pair'):value===null?store.delete('pair'):store.put(value,'pair')
+  tx.oncomplete=()=>resolve(req.result)
+  tx.onabort=()=>reject(tx.error)
+ })
+}
+function updateNames(){
+ for(let k of keys){
+  el('name'+k).textContent=handles[k]?.name||'未選択'
+  el('allow'+k).hidden=true
+ }
+}
+async function refresh(){
+ el('m').value=el('f').value=''
+ read()
+ let t=token,files={}
+ updateNames()
+ for(let k of keys){
+  let h=handles[k]
+  if(!h)continue
+  try{
+   let permission=await h.queryPermission({mode:'read'})
+   if(t!==token)return
+   if(permission!=='granted'){
+    el('allow'+k).hidden=false
+    el('name'+k).textContent+='（許可または再選択が必要）'
+   }else files[k]=await h.getFile()
+  }catch{
+   if(t!==token)return
+   el('name'+k).textContent+='（読み込めません。再選択してください）'
+  }
+  if(t!==token)return
+ }
+ if(files.M&&files.F)await read(files.M,files.F)
+}
+async function saveSelection(next){
+ try{
+  await storeHandles(next)
+  handles=next||{}
+  el('storage').textContent=next?'':'記憶を解除しました。'
+  await refresh()
+ }catch{el('storage').textContent='記憶を変更できませんでした。ブラウザーの保存設定を確認してください。'}
+}
+for(let k of keys){
+ el('pick'+k).onclick=async()=>{
+  try{
+   let accept=k==='M'?{'application/json':['.json']}:{'text/csv':['.csv']}
+   let [file]=await window.showOpenFilePicker({types:[{accept}]})
+   await saveSelection({...handles,[k]:file})
+  }catch(e){
+   if(e.name!=='AbortError')el('storage').textContent='選択できません。「今回だけファイルを選ぶ」をお試しください。'
+  }
+ }
+ el('allow'+k).onclick=async()=>{
+  try{await handles[k].requestPermission({mode:'read'})}catch{}
+  await refresh()
+ }
+}
+el('refresh').onclick=refresh
+el('forget').onclick=()=>saveSelection(null)
+async function restore(){
+ try{
+  if(!window.showOpenFilePicker||!window.indexedDB)throw Error()
+  db=await new Promise((resolve,reject)=>{
+   let req=indexedDB.open('remodel-files',1)
+   req.onupgradeneeded=()=>req.result.createObjectStore('files')
+   req.onsuccess=()=>resolve(req.result)
+   req.onerror=()=>reject(req.error)
+  })
+  handles=await storeHandles()||{}
+  el('remember').hidden=false
+  updateNames()
+  if(token===0){
+   el('manual').open=false
+   if(handles.M||handles.F)await refresh()
+  }
+ }catch{el('storage').textContent='この環境ではファイルを記憶できません。下から選択してください。'}
+}
+restore()
 el('demo').onclick=()=>{
  token++;el('m').value=el('f').value=''
  let ships=['甲','甲改','甲改二','甲乙','甲丙','乙','乙改'].map((api_name,i)=>({api_id:i+1,api_name,api_aftershipid:String([2,3,4,3,0,7,0][i]),api_afterlv:[80,60,90,90,0,0,0][i]}))
